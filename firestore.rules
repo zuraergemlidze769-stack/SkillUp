@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRole(role) {
+      return role in ['მოსწავლე', 'სტუდენტი', 'მკვლევარი'];
+    }
+
+    function isValidLevelEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['completed', 'bestScore', 'stars', 'attempts'])
+        && entry.keys().hasOnly(['completed', 'bestScore', 'stars', 'attempts'])
+        && entry.completed is bool
+        && entry.bestScore is int && entry.bestScore >= 0 && entry.bestScore <= 300
+        && entry.stars is int && entry.stars >= 0 && entry.stars <= 3
+        && entry.attempts is int && entry.attempts >= 0 && entry.attempts <= 100000;
+    }
+
+    function isValidLevelProgress(lp) {
+      return lp is map
+        && lp.keys().hasAll(['1', '2', '3', '4', '5', '6', '7'])
+        && lp.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7'])
+        && isValidLevelEntry(lp['1'])
+        && isValidLevelEntry(lp['2'])
+        && isValidLevelEntry(lp['3'])
+        && isValidLevelEntry(lp['4'])
+        && isValidLevelEntry(lp['5'])
+        && isValidLevelEntry(lp['6'])
+        && isValidLevelEntry(lp['7']);
+    }
+
+    function isValidLevel1Clues(clues) {
+      return clues is list
+        && clues.size() <= 4
+        && clues.hasOnly(['books', 'student', 'window', 'notes']);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'name',
+          'role',
+          'unlockedLevel',
+          'lastPlayedLevel',
+          'totalScore',
+          'completedCount',
+          'soundEnabled',
+          'levelProgress',
+          'level1FoundClues',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'name',
+          'role',
+          'unlockedLevel',
+          'lastPlayedLevel',
+          'totalScore',
+          'completedCount',
+          'soundEnabled',
+          'levelProgress',
+          'level1FoundClues',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 40
+        && isValidRole(data.role)
+        && data.unlockedLevel is int && data.unlockedLevel >= 1 && data.unlockedLevel <= 7
+        && data.lastPlayedLevel is int && data.lastPlayedLevel >= 1 && data.lastPlayedLevel <= 7
+        && data.totalScore is int && data.totalScore >= 0 && data.totalScore <= 2100
+        && data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 7
+        && data.soundEnabled is bool
+        && isValidLevelProgress(data.levelProgress)
+        && isValidLevel1Clues(data.level1FoundClues)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$')
+        && data.createdAt is timestamp;
+    }
+
+    // Per-user profile and game progress (owner-only, no collection listing)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update display profile fields
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'updatedAt']) ||
+          // Action: Update sound preference
+          incoming().diff(existing()).affectedKeys().hasOnly(['soundEnabled', 'updatedAt']) ||
+          // Action: Sync gameplay progress & scores
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'unlockedLevel',
+            'lastPlayedLevel',
+            'totalScore',
+            'completedCount',
+            'levelProgress',
+            'level1FoundClues',
+            'updatedAt'
+          ]) ||
+          // Action: Save level 1 discovered clues
+          incoming().diff(existing()).affectedKeys().hasOnly(['level1FoundClues', 'updatedAt']) ||
+          // Action: Update last played level
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastPlayedLevel', 'updatedAt'])
+        );
+
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+      // Isolated PII subcollection (email stored strictly under /users/{userId}/private/account)
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'account' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && docId == 'account'
+          && isOwner(userId)
+          && isValidPrivateAccount(incoming(), userId)
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && docId == 'account' && isOwner(userId);
+      }
+    }
+  }
+}

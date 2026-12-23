@@ -1,0 +1,114 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player profile and SkillUp 7-level game progress.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID owning this profile."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "Player display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["მოსწავლე", "სტუდენტი", "მკვლევარი"],
+          "description": "Player learning role."
+        },
+        "unlockedLevel": {
+          "type": "number",
+          "description": "Highest unlocked level between 1 and 7."
+        },
+        "lastPlayedLevel": {
+          "type": "number",
+          "description": "Most recently played level between 1 and 7."
+        },
+        "totalScore": {
+          "type": "number",
+          "description": "Sum of best scores across all 7 levels (0..2100)."
+        },
+        "completedCount": {
+          "type": "number",
+          "description": "Count of completed levels (0..7)."
+        },
+        "soundEnabled": {
+          "type": "boolean",
+          "description": "Whether game audio effects are enabled."
+        },
+        "levelProgress": {
+          "type": "object",
+          "description": "Map keyed '1'..'7' storing completed, bestScore, stars, and attempts."
+        },
+        "level1FoundClues": {
+          "type": "array",
+          "description": "Bounded list (max 4) of discovered clue IDs in Level 1."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "role",
+        "unlockedLevel",
+        "lastPlayedLevel",
+        "totalScore",
+        "completedCount",
+        "soundEnabled",
+        "levelProgress",
+        "level1FoundClues",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Isolated PII document storing the user's email address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID owning this private account record."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "description": "Authenticated user email address."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this record was created."
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user SkillUp profile and 7-level progress (owner-only)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Isolated PII storage containing the user email (owner-only, docId == 'account')."
+    }
+  }
+}
